@@ -33,11 +33,17 @@ export function form(submit, ...children) {
   return panel;
 }
 
+// 与图片占位同比例的稳定槽位：撤图后不发起任何图样请求，也不会因占位消失产生位移。
+export function mediaSlot(label, attrs = {}) {
+  return element('div', {class: 'media-slot', role: 'img', 'aria-label': label, ...attrs},
+    element('span', {class: 'media-slot__label'}, label));
+}
+
 export function photo(url, large = false) {
   const picture = element('img', {src: url, width: large ? 560 : 160, height: large ? 364 : 104,
     alt: '合成的明信片图样', decoding: 'async'});
   picture.addEventListener('error', () => {
-    picture.replaceWith(p('图样暂不可用，仍可阅读展签。', {class: 'note'}));
+    picture.replaceWith(mediaSlot('图样暂不可用，仍可阅读展签。', {class: 'media-slot--error'}));
   });
   return picture;
 }

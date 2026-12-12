@@ -7,6 +7,19 @@ function title(field) {
   return consent[field];
 }
 
+function modesFor(consentValue) {
+  return consentValue === 'image' ? ['image', 'text'] : consentValue === 'text' ? ['text'] : [];
+}
+
+function rightsNotes(rights) {
+  const notes = [];
+  if (!rights) return notes;
+  if (rights.withdrawn) notes.push('该卡已撤回全部公开授权，只能移出展位。');
+  else if (rights.imageRevoked) notes.push('配图授权已撤回，只能改排纯文字。');
+  if (rights.anonymous) notes.push('公开署名已改为匿名代称' + (rights.alias ? '「' + rights.alias + '」' : ''));
+  return notes;
+}
+
 export async function curator(host, options) {
   const top = await request('draft', {signal: options.signal});
   if (options.signal.aborted) return;
@@ -26,11 +39,20 @@ export async function curator(host, options) {
   function status() {
     version.textContent = '工作稿 ' + revision + ' · 最近第 ' + draft.latest.version + ' 刊';
     const missing = draft.areas.filter(item => !draft.slots[item.id].length).map(item => item.title);
+    const blockedSections = (draft.check?.sections ?? []).filter(section => section.state === 'blocked');
+    const blockedNames = blockedSections.map(section =>
+      draft.areas.find(area => area.id === section.id)?.title ?? section.id);
     const control = element('button', {type: 'submit', 'data-publish': true}, '签发展刊');
-    control.disabled = missing.length > 0 || draft.latest.from === revision;
+    control.disabled = missing.length > 0 || draft.latest.from === revision || blockedSections.length > 0;
     const name = element('input', {name: 'name', maxlength: 56, required: true});
+    const hints = [];
+    if (missing.length) hints.push('待选明信片的展段 · ' + missing.join('、'));
+    if (blockedSections.length) {
+      hints.push('权益撤权展位需先改排纯文字或移出 · ' + blockedNames.join('、'));
+    }
+    if (!hints.length) hints.push('每个展段已有选卡。');
     publishHost.replaceChildren(box(heading(3, '发布展刊'),
-      p(missing.length ? '待选明信片的展段 · ' + missing.join('、') : '每个展段已有选卡。'),
+      p(hints.join('；'), blockedSections.length ? {class: 'rights-warning', 'data-publish-blocked': true} : {}),
       form(data => send('publish', {name: data.get('name')}), element('label', {}, '新刊名称', name), actions(control))));
   }
 
@@ -72,21 +94,42 @@ export async function curator(host, options) {
         redraw();
       }
       function redraw() {
-        selectedList.replaceChildren(...selected.map((item, index) =>
-          element('li', {}, p((index + 1) + ' · ' + names.get(item.id).title + ' · ' +
-            (item.mode === 'image' ? '图文' : '文字')), actions(
+        selectedList.replaceChildren(...selected.map((item, index) => {
+          const entry = names.get(item.id);
+          const allowed = modesFor(entry?.consent);
+          const invalid = !allowed.includes(item.mode);
+          const rowChildren = [p((index + 1) + ' · ' + entry.title + ' · ' +
+            (item.mode === 'image' ? '图文' : '文字'))];
+          if (invalid) {
+            rowChildren.push(p('该展位已不符合当前权益：' +
+              (entry.rights?.withdrawn ? '卡片已撤回全部公开授权。'
+                : item.mode === 'image' && entry.rights?.imageRevoked ? '配图授权已撤回。'
+                : '当前授权不支持这种展示方式。'),
+              {class: 'rights-warning', 'data-staged-issue': item.id}));
+          }
+          const rowActions = [
             button('上移', () => move(index, -1), {disabled: !index, class: 'alt'}),
             button('下移', () => move(index, 1), {disabled: index + 1 === selected.length, class: 'alt'}),
-            button('移除', () => { selected.splice(index, 1); redraw(); }, {'data-remove': item.id, class: 'alt'})))));
+          ];
+          if (invalid && allowed.includes('text')) {
+            rowActions.push(button('改为文字', () => { selected[index] = {...item, mode: 'text'}; redraw(); },
+              {'data-convert-text': item.id, class: 'alt'}));
+          }
+          rowActions.push(button('移除', () => { selected.splice(index, 1); redraw(); },
+            {'data-remove': item.id, class: 'alt'}));
+          rowChildren.push(actions(...rowActions));
+          return element('li', {class: invalid ? 'pick-blocked' : ''}, ...rowChildren);
+        }));
         available.replaceChildren(...data.entries.map(item => {
           const unavailable = selected.length >= spec.limit || selected.some(entry => entry.id === item.id);
-          const modes = item.consent === 'image' ? ['image', 'text'] : item.consent === 'text' ? ['text'] : [];
+          const modes = modesFor(item.consent);
           const candidates = modes.map(mode => button(mode === 'image' ? '图文入展' : '文字入展', () => {
             selected.push({id: item.id, mode});
             redraw();
           }, {disabled: unavailable, 'data-add': item.id + '-' + mode, class: 'alt'}));
+          const notes = rightsNotes(item.rights).map(note => p(note, {class: 'rights-note'}));
           return box(heading(3, item.title), p(item.story), p(item.nickname + ' · ' + title(item.consent), {class: 'note'}),
-            actions(...candidates));
+            ...notes, actions(...candidates));
         }));
       }
       redraw();

@@ -55,6 +55,16 @@ async function edit() {
   }
 }
 
+async function rights() {
+  const signal = replace();
+  try {
+    const {rightsPanel} = await import('./rights.js');
+    if (!signal.aborted) await rightsPanel(desk, {signal});
+  } catch (error) {
+    if (!signal.aborted) desk.textContent = error.message;
+  }
+}
+
 async function send(action, input, completed) {
   if (busy || pending) return false;
   pending = {id: crypto.randomUUID(), action, input, completed, signal: active.signal};
@@ -119,5 +129,6 @@ async function index() {
 
 document.getElementById('index').addEventListener('click', index);
 document.getElementById('edit').addEventListener('click', edit);
+document.getElementById('rights').addEventListener('click', rights);
 document.getElementById('past').addEventListener('click', library);
 latest().catch(error => inform(error.message, true));

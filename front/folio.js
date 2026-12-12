@@ -1,10 +1,26 @@
 import {request} from './api.js';
-import {actions, box, button, element, heading, p, photo} from './ui.js';
+import {actions, button, element, heading, p, photo, mediaSlot} from './ui.js';
 
 function preview(item, open) {
-  const tile = item.tile ? photo(item.tile) : p('文字展签', {class: 'note'});
-  return element('li', {class: 'frame'}, tile, heading(3, item.title), p(item.nickname),
-    actions(button('阅读明信片', () => open(item.id), {'data-card': item.id})));
+  // 整卡撤回公开展出：只保留撤展占位说明，不渲染题名、正文、署名、图样或打开入口。
+  if (item.mode === 'withdrawn') {
+    return element('li', {class: 'frame rights-placeholder', 'data-withdrawn-card': item.id},
+      mediaSlot('该展位已撤展', {class: 'media-slot--withdrawn'}),
+      p(item.notice, {class: 'rights-notice', 'data-rights-notice': item.id}));
+  }
+  let media;
+  if (item.tile) {
+    media = photo(item.tile);
+  } else if (item.notice) {
+    // 原图文卡撤回配图：保留与缩略图同比例的稳定槽位和撤图说明，不发起任何图片请求。
+    media = mediaSlot('图样已撤回', {class: 'media-slot--revoked', 'data-revoked-slot': item.id});
+  } else {
+    media = p('文字展签', {class: 'note'});
+  }
+  const children = [media, heading(3, item.title), p(item.nickname)];
+  if (item.notice) children.push(p(item.notice, {class: 'rights-note', 'data-rights-notice': item.id}));
+  children.push(actions(button('阅读明信片', () => open(item.id), {'data-card': item.id})));
+  return element('li', {class: 'frame', 'data-card-frame': item.id}, ...children);
 }
 
 export async function folio(host, version, section, signal, focused) {

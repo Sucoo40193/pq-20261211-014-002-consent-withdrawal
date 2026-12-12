@@ -19,3 +19,15 @@ npm start
 `npm run acceptance` 用两份独立账本对照整包和拆包，从冷启动、缩图、正文、模拟收信、核对当前稿到展刊签发及历史阅读。报告按交互阶段记录 Chromium 请求和布局。设置 `WALL_REPORT` 可写出完整瀑布报告。
 
 「来信簿」按当前选定展段检索，每页只取摘要。打开一封信才读取正文。公开展览从已签刊获取媒体，策展工作台仅用文字判断是否可入展。
+
+## 分项权益变更
+
+馆方可在首页「权益办理」中，对已收录或已刊出的任意明信片办理三类变更，每次办理都用 `x-edit` 办理编号幂等落库（回执未到时用同一编号「重新确认」）：
+
+- `withdraw-image`：撤回配图授权。所有历次展刊中的该卡转为保留正文与「撤图说明」的文字展签，展段与详情不再返回任何图样路径，`/api/art/` 缩图与大图（含匹配的 `If-None-Match`）一律返回 `404`。
+- `anonymize`：公开署名改为匿名代称（可附 `alias`，缺省为「匿名来信人」）；原署名不再进入展签检索与 `.txt`。
+- `withdraw-all`：撤回全部公开授权。历次展刊对应展段保留不含正文、题名与署名的「撤展占位说明」，展段结构、张数与刊期顺序不变；索引统计单独计 `withdrawn`，文本导出只保留占位说明。
+
+接口：`GET /api/rights`（含各卡当前权益与历次展出位置）、`GET /api/rights/:id`、`POST /api/rights/<kind>`（或 `POST /api/rights` 并在 JSON 中给 `change`，亦兼容 `POST /api/draft/rights`）。权益状态按卡片全局叠加到全部已签刊的读取结果，已签发的刊档原文不改写。
+
+若撤权卡片仍排在待发工作稿中，「检查当前工作稿」与单段比较（`/api/proof`、`/api/proof/<段>`）仍正常返回，并在 `sections[].issues` 与 `draft[].issue` 中标注需改排纯文字或移出的展位；未整改前签发新刊返回 `409 permission`（`details.reason` 为 `image_rights_withdrawn` 或 `card_withdrawn`）。

@@ -5,6 +5,7 @@ import {art} from '../archives/art.js';
 import {proof} from '../curation/preview.js';
 import {indexOf} from '../curation/index.js';
 import {listOf, publicCard, publicSection, requireRule, RuleError} from '../curation/rules.js';
+import {normalizeRightsKind} from '../curation/rights.js';
 
 const mime = {'.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8'};
 
@@ -55,8 +56,11 @@ function read(url, ledger, request, response) {
   if (path === '/api/intake') return json(response, 200, ledger.intake(url.searchParams));
   const letter = path.match(/^\/api\/intake\/([a-z]+)\/([a-z0-9-]+)$/u);
   if (letter) return json(response, 200, ledger.letter(letter[1], letter[2]));
+  if (path === '/api/rights') return json(response, 200, ledger.rightsList());
+  const rightsOne = path.match(/^\/api\/rights\/([a-z0-9-]+)$/u);
+  if (rightsOne) return json(response, 200, ledger.rightsDetail(rightsOne[1]));
   const index = path.match(/^\/api\/index\/(\d+)$/u);
-  if (index) return json(response, 200, indexOf(ledger.volume(Number(index[1])), url.searchParams));
+  if (index) return json(response, 200, indexOf(ledger.volume(Number(index[1])), url.searchParams, ledger.rightsMap()));
   if (path === '/api/show') return json(response, 200, listOf(ledger.volume(null)));
   if (path === '/api/volumes') return json(response, 200, ledger.bibliography());
   if (path === '/api/draft') return json(response, 200, ledger.draft());
@@ -65,7 +69,7 @@ function read(url, ledger, request, response) {
   const download = path.match(/^\/api\/volumes\/(\d+)\.txt$/u);
   if (download) {
     const selected = ledger.volume(Number(download[1]));
-    return write(response, 200, 'text/plain; charset=utf-8', proof(selected), {
+    return write(response, 200, 'text/plain; charset=utf-8', proof(selected, ledger.rightsMap()), {
       'content-disposition': 'attachment; filename="postcards-' + selected.version + '.txt"',
       'cache-control': 'no-store',
     });
@@ -77,8 +81,9 @@ function read(url, ledger, request, response) {
   const view = path.match(/^\/api\/volumes\/(\d+)(?:\/([a-z]+)(?:\/([a-z0-9-]+))?)?$/u);
   requireRule(view && Number.isSafeInteger(Number(view[1])), 'not_found', '未找到这个展墙入口', 404);
   const record = ledger.volume(Number(view[1]));
-  if (view[3]) return json(response, 200, publicCard(record, view[2], view[3]));
-  return json(response, 200, view[2] ? publicSection(record, view[2]) : listOf(record));
+  const rights = ledger.rightsMap();
+  if (view[3]) return json(response, 200, publicCard(record, view[2], view[3], rights));
+  return json(response, 200, view[2] ? publicSection(record, view[2], rights) : listOf(record));
 }
 
 export function showroom(ledger, directory) {
@@ -89,9 +94,20 @@ export function showroom(ledger, directory) {
       const url = new URL(request.url, 'http://localhost');
       const path = url.pathname;
       if (request.method === 'POST') {
-        const edit = path.match(/^\/api\/draft\/(layout|publish|contribute)$/u);
-        requireRule(edit, 'not_found', '没有这个办理入口', 404);
-        const result = ledger.commit(edit[1], request.headers['x-edit'], await payload(request));
+        const draftEdit = path.match(/^\/api\/draft\/(layout|publish|contribute)$/u);
+        const draftRights = path.match(/^\/api\/draft\/rights(?:[-/]([a-z0-9_-]+))?$/u);
+        const rightsRoute = path.match(/^\/api\/rights(?:[-/]([a-z0-9_-]+))?$/u);
+        requireRule(draftEdit || draftRights || rightsRoute, 'not_found', '没有这个办理入口', 404);
+        const body = await payload(request);
+        const key = request.headers['x-edit'] ?? body?.operationKey ?? body?.key;
+        const kindFromBody = body?.change ?? body?.kind ?? body?.type ?? body?.action ?? body?.op;
+        if (rightsRoute || draftRights) {
+          const routeMatch = rightsRoute ?? draftRights;
+          const kind = normalizeRightsKind(routeMatch[1]) ?? normalizeRightsKind(kindFromBody);
+          const result = ledger.rightsChange(kind, key, body);
+          return json(response, result.replay ? 200 : 201, result);
+        }
+        const result = ledger.commit(draftEdit[1], request.headers['x-edit'], body);
         return json(response, result.replay ? 200 : 201, result);
       }
       requireRule(request.method === 'GET', 'bad_method', '只读入口请使用 GET', 405);

@@ -1,4 +1,5 @@
 import {area, areas, publishedCard} from '../archives/collection.js';
+import {describeIssue, presentCard} from './rights.js';
 
 export class RuleError extends Error {
   constructor(code, message, status = 409, details = {}) {
@@ -52,13 +53,17 @@ export function arrange(state, posts, section, picks) {
   return {...state, revision: state.revision + 1, slots: {...state.slots, [section]: next}};
 }
 
-export function release(state, posts, title, version, at) {
+export function release(state, posts, title, version, at, rights = new Map()) {
   const name = text(title, '刊名', 56);
   const expected = areas.filter(section => state.slots[section.id].length === 0).map(item => item.id);
   requireRule(!expected.length, 'incomplete', '每个展段至少选一张明信片', 409, {areas: expected});
   const sections = areas.map(section => ({...section, cards: state.slots[section.id].map(pick => {
     const source = posts.get(pick.id);
-    requireRule(canDisplay(source, pick.mode), 'permission', '有明信片的展示许可未确认', 409, {id: pick.id});
+    if (!canDisplay(source, pick.mode)) {
+      const issue = describeIssue(pick, rights.get(pick.id), source);
+      throw new RuleError('permission', issue.message + '，请' + issue.fix, 409,
+        {id: pick.id, area: section.id, reason: issue.code});
+    }
     return publishedCard(source, pick.mode);
   })}));
   return {name, version, from: state.revision, at, sections};
@@ -70,22 +75,42 @@ export function listOf(record) {
     ({id, title, line, era, count: cards.length}))};
 }
 
-export function publicSection(record, section) {
+export function publicSection(record, section, rights) {
   known(section);
   const found = record.sections.find(item => item.id === section);
   const {cards, ...overview} = found;
-  return {version: record.version, ...overview, cards: cards.map(({id, title, nickname, mode, artwork}) =>
-    ({id, title, nickname, mode, tile: artwork && '/api/art/' + artwork + '/tile.png'}))};
+  return {version: record.version, ...overview, cards: cards.map(stored => {
+    const card = presentCard(stored, rights);
+    if (card.mode === 'withdrawn') {
+      return {id: card.id, title: null, nickname: null, mode: 'withdrawn', withdrawn: true,
+        tile: null, notice: card.notice};
+    }
+    const row = {id: card.id, title: card.title, nickname: card.nickname, mode: card.mode,
+      tile: card.artwork ? '/api/art/' + card.artwork + '/tile.png' : null};
+    if (card.imageWithdrawn) row.notice = card.notice;
+    if (card.anonymous) row.anonymous = true;
+    return row;
+  })};
 }
 
-export function publicCard(record, section, id) {
+export function publicCard(record, section, id, rights) {
   known(section);
   const source = record.sections.find(candidate => candidate.id === section).cards.find(item => item.id === id);
   requireRule(source, 'not_exhibited', '这一刊的展段没有该明信片', 404);
-  const {artwork, ...copy} = source;
-  return {...copy, section, version: record.version, artwork: artwork && '/api/art/' + artwork + '/detail.png'};
+  const card = presentCard(source, rights);
+  if (card.mode === 'withdrawn') {
+    return {section, version: record.version, id, title: null, story: null, nickname: null,
+      mode: 'withdrawn', withdrawn: true, artwork: null, notice: card.notice};
+  }
+  return {
+    section, version: record.version, id: card.id, title: card.title, story: card.story,
+    nickname: card.nickname, mode: card.mode,
+    artwork: card.artwork ? '/api/art/' + card.artwork + '/detail.png' : null,
+    ...(card.imageWithdrawn ? {imageWithdrawn: true, notice: card.notice} : {}),
+    ...(card.anonymous ? {anonymous: true} : {}),
+  };
 }
 
-export function canFetchArtwork(record, key) {
-  return record.sections.some(section => section.cards.some(card => card.artwork === key));
+export function canFetchArtwork(record, key, rights) {
+  return record.sections.some(section => section.cards.some(card => presentCard(card, rights).artwork === key));
 }

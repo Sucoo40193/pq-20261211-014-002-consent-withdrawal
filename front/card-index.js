@@ -33,7 +33,8 @@ export async function cardIndex(host, volume, signal, open) {
     try {
       const match = await request('index/' + volume.version + '?' + new URLSearchParams(data), {signal: scope});
       if (scope.aborted) return;
-      list.replaceChildren(p(match.tally.all + ' 张匹配 · 图文 ' + match.tally.image + ' · 文字 ' + match.tally.text),
+      list.replaceChildren(p(match.tally.all + ' 张匹配 · 图文 ' + match.tally.image + ' · 文字 ' + match.tally.text +
+        (match.tally.withdrawn ? ' · 撤展占位 ' + match.tally.withdrawn : '')),
         results(match, open));
     } catch (error) {
       if (!scope.aborted) list.textContent = error.message;
